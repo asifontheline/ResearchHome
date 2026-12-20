@@ -203,9 +203,75 @@ function record_page_view(): void {
  * query_hash; repeats just bump search_count, which the harvester uses to
  * prioritize the most-requested misses first.
  */
+/**
+ * Language-agnostic gibberish/non-query filter for record_search_miss() --
+ * confirmed on production (2026-12-20): sampling search_misses, ~60% of
+ * entries were bare arXiv category-code fragments leaking in from tag-pill
+ * clicks on specialized arXiv tags ("cs cr", "astro ph he", "cond mat supr
+ * con", "eess sy") rather than real search intent, wasting harvester API
+ * calls on lookups that could never find anything. Every check here is
+ * structural (length, repetition, token shape), not a dictionary or
+ * language-specific rule, except the vowel check, which only ever applies
+ * to a query that's pure ASCII Latin letters -- it never penalizes
+ * non-Latin scripts (Arabic, CJK, Cyrillic, Devanagari, ...) or accented
+ * Latin text, so it can't be the reason a legitimate non-English query
+ * gets rejected.
+ */
+function looks_like_gibberish_query(string $q): bool {
+    $tokens = preg_split('/\s+/u', trim($q)) ?: [];
+    $tokens = array_filter($tokens, fn($t) => $t !== '');
+    if (!$tokens) return true;
+
+    // Spam/keyboard-mash: any token that's the same character repeated 4+
+    // times ("aaaa", "!!!!", "....").
+    foreach ($tokens as $t) {
+        if (preg_match('/(.)\1{3,}/u', $t)) return true;
+    }
+
+    // Known arXiv top-level archive names followed by short subfield
+    // codes -- "astro ph he", "cs cr", "cond mat supr con", "q fin st".
+    // This is the dominant pattern confirmed in production sampling.
+    $arxivArchives = ['astro', 'cond', 'cs', 'econ', 'eess', 'gr', 'hep', 'math', 'nlin', 'nucl', 'physics', 'q', 'quant', 'stat'];
+    if (count($tokens) <= 4 && in_array(mb_strtolower($tokens[0]), $arxivArchives, true)) {
+        $restShort = true;
+        foreach (array_slice($tokens, 1) as $t) {
+            if (mb_strlen($t) > 6) { $restShort = false; break; }
+        }
+        if ($restShort) return true;
+    }
+
+    // Abbreviation/acronym soup, language-agnostic: every token is <=2
+    // characters and there's more than one of them ("cs cr", "ab cd ef").
+    if (count($tokens) > 1 && !array_filter($tokens, fn($t) => mb_strlen($t) > 2)) {
+        return true;
+    }
+
+    // Mostly digits/punctuation rather than actual words.
+    $joined = implode('', $tokens);
+    $alpha = preg_replace('/[^\pL]/u', '', $joined);
+    if (mb_strlen($joined) > 0 && mb_strlen($alpha) / mb_strlen($joined) < 0.4) {
+        return true;
+    }
+
+    // English-consonant-soup check -- deliberately scoped to pure-ASCII-
+    // Latin queries only (a query containing any non a-z/A-Z/space/
+    // punctuation character skips this entirely), so it can never flag a
+    // non-English/non-Latin-script query as gibberish for lacking an
+    // English vowel.
+    if (preg_match('/^[a-zA-Z\s\'-]+$/', $q)) {
+        $hasVowelWord = false;
+        foreach ($tokens as $t) {
+            if (mb_strlen($t) >= 3 && preg_match('/[aeiouAEIOU]/', $t)) { $hasVowelWord = true; break; }
+        }
+        if (!$hasVowelWord) return true;
+    }
+
+    return false;
+}
+
 function record_search_miss(string $q): void {
     $q = trim(mb_strimwidth($q, 0, 255, ''));
-    if ($q === '') return;
+    if ($q === '' || looks_like_gibberish_query($q)) return;
     $hash = hash('sha256', mb_strtolower($q));
     try {
         db()->prepare(
