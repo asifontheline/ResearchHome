@@ -54,7 +54,14 @@ architecture writeup.
 - **Subject browsing** — curated, DB-backed taxonomy (85 subjects across
   sciences, social sciences, humanities, arts, business, ...), grouped by
   parent category and editable live from the admin console (*Subjects*) —
-  no deploy needed to add or tweak one
+  no deploy needed to add or tweak one. The homepage browses via a
+  sticky, searchable, scrollable subject sidebar (type to filter, or
+  scroll and click) next to the article list, rather than a horizontal
+  subject bar
+- **Primary/secondary subject ranking** — when an item matches more than
+  one subject, the strongest keyword match is marked primary and shown
+  first; others appear as lighter secondary tags rather than all looking
+  equally weighted
 - **Tag browsing** — full directory of every tag, most-used first
 - **No wrong-tag or zero-tag items** — word-boundary keyword matching (not
   a raw substring match) avoids false positives, and any item that
@@ -62,6 +69,12 @@ architecture writeup.
   landing with nothing — background passes keep retrying `General`-tagged
   and legacy-mistagged items as the taxonomy grows, so it isn't a
   permanent dumping ground
+- **Translation-assisted classification** — if an item's own-language text
+  doesn't match any subject keyword, a free, keyless translation pass
+  (Google's public translate endpoint, no API cost) retries the match in
+  English before falling back to `General` — closes a gap where
+  non-English items landed in `General` at a much higher rate than
+  English ones, since the keyword lists are naturally deepest in English
 - **Language detection** — each item is tagged with its source language
   (`<html lang>` for crawled pages, each API's own reported language where
   available) and shown as a small badge, so a result in an unexpected
@@ -73,7 +86,12 @@ architecture writeup.
   every tier genuinely comes up empty
 - **Search that queues its own gaps** — a zero-result search gets queued for
   the harvester to try directly next run, plus immediate fallback links to
-  Google Scholar, Semantic Scholar, OpenAlex, arXiv, PubMed, CORE, and BASE
+  Google Scholar, Semantic Scholar, OpenAlex, arXiv, PubMed, CORE, and BASE.
+  Queries are filtered before queueing — repeated-character spam, bare
+  arXiv archive-code fragments, acronym soup, and other structurally
+  gibberish queries are dropped (language-agnostic: never penalizes
+  non-Latin-script or accented queries), so the harvester doesn't burn API
+  calls chasing junk
 - **Sort by recency, relevance, or citation count** — citation counts
   captured from the sources that report one (OpenAlex, Semantic Scholar,
   Crossref)
@@ -141,7 +159,7 @@ architecture writeup.
   cron rather than needing its own
 - **Admin "run now"** buttons for on-demand harvest/discovery/validator
   runs outside the regular cron cadence
-- **CI/CD via GitHub Actions** — push to `main` auto-deploys over FTPS,
+- **CI/CD via GitHub Actions** — push to `main` auto-deploys over SSH/rsync,
   no build step, never deletes untracked server-side files; see
   "Continuous deployment" below for the full workflow
 
@@ -162,12 +180,20 @@ architecture writeup.
   original source, never a mirror of the content itself
 
 ### Admin console
-- Harvest/discovery/validator run history (last 3 days), seed management
-  (add/approve/toggle/delete, incl. reviewing discovered-seed proposals),
-  subject taxonomy management (add/edit/delete, no deploy needed), traffic
-  dashboard with a pannable/zoomable visitor map filterable by day,
-  zero-result search-miss queue, one-click "run harvest/discovery/
-  validator now"
+- Harvest/discovery/validator run history (latest 10 runs), plus a
+  live backlog-sweep status (current cursor position, % of catalog
+  covered, `General` count) logged to its own admin-only table so
+  progress is visible without needing server access
+- Seed management (add/approve/toggle/delete, incl. reviewing
+  discovered-seed proposals) — Active/Disabled/Pending lists are
+  collapsible sections, and bulk-approve controls for the pending queue
+  sit above the list (capped/scrollable) rather than below it, so they
+  stay reachable even with thousands of pending rows
+- Subject taxonomy management (add/edit/delete, no deploy needed),
+  traffic dashboard with a pannable/zoomable visitor map filterable by
+  day, zero-result search-miss queue (filtered to drop gibberish/
+  category-code junk before it wastes a harvester API call), one-click
+  "run harvest/discovery/validator now"
 
 ### Feedback
 - **Floating feedback widget** — bottom-right on every page, a short message
@@ -239,28 +265,45 @@ backups/               mysqldump snapshots (gitignored equivalent — .htaccess-
 
 After the one-time manual setup in "Deploying" below, every subsequent
 change ships itself — `.github/workflows/deploy.yml` defines a single
-GitHub Actions workflow, **Deploy via FTP**:
+GitHub Actions workflow, **Deploy via SSH**:
 
 - **Trigger**: any push to `main` (or a manual run via the Actions tab's
   "Run workflow" button — `workflow_dispatch`, useful if a deploy needs
-  retriggering without a new commit, e.g. after rotating FTP credentials).
+  retriggering without a new commit, e.g. after rotating the deploy key).
 - **What it does**: checks out the repo (`actions/checkout@v4`), then
-  uploads it over **FTPS** (encrypted, not plain FTP) to the host using
-  [`SamKirkland/FTP-Deploy-Action`](https://github.com/SamKirkland/FTP-Deploy-Action),
-  targeting `server-dir: /ResHome/`.
+  syncs it over **SSH/rsync** to the host using
+  [`burnett01/rsync-deployments@7.0.1`](https://github.com/burnett01/rsync-deployments),
+  targeting the server's full app path (`REMOTE_PATH` secret).
+- **Why SSH instead of FTP**: the original deploy used FTPS
+  (`SamKirkland/FTP-Deploy-Action`), which started failing with a
+  "Timeout (control socket)" error — root-caused to the production
+  domain's DNS no longer pointing at the FTP-capable server (confirmed by
+  testing port 21 reachability on the domain vs. the actual server IP),
+  and separately to the shared host's firewall intermittently blocking
+  FTP control connections from GitHub-runner IP ranges even once DNS was
+  corrected. SSH (port 22) was already reachable and reliable for every
+  other purpose on this host, so the deploy was switched to it entirely
+  rather than chasing FTP-specific firewall/DNS issues further.
 - **No build step** — there's nothing to compile; the files that get
   uploaded are exactly the files in the repo, verbatim.
 - **What's excluded from every deploy**: `.git*`, `.github/`, `.claude/`,
-  and — critically — `config.php`. The action's default "clean slate" mode
-  (delete anything on the server not in this push) is explicitly **off**,
-  so this is additive/overwrite-only: it never deletes server-side files
-  the repo doesn't track. That's what keeps `config.php` (DB credentials,
-  real per-environment secrets — not committed at all, see
-  `config.example.php`), `backups/*.sql`, `logs/*.log`, and anything else
-  written at runtime safe across every deploy.
-- **Credentials**: `FTP_SERVER` / `FTP_USERNAME` / `FTP_PASSWORD` are
-  GitHub Actions repo secrets (*Settings → Secrets and variables →
-  Actions*), never committed. Set these once when forking/self-hosting.
+  and — critically — `config.php`. The workflow deliberately omits
+  rsync's `--delete` flag, so this is additive/overwrite-only: it never
+  deletes server-side files the repo doesn't track. That's what keeps
+  `config.php` (DB credentials, real per-environment secrets — not
+  committed at all, see `config.example.php`), `backups/*.sql`,
+  `logs/*.log`, and anything else written at runtime safe across every
+  deploy.
+- **Credentials**: a dedicated deploy-only SSH keypair (not your personal
+  key), stored as the `SSH_PRIVATE_KEY` GitHub Actions repo secret, with
+  the matching public key appended to `~/.ssh/authorized_keys` on the
+  server. Also set as repo secrets: `SSH_HOST` (the server's address —
+  use its IP or the hosting account's own domain, *not* the site's public
+  domain if that domain's DNS doesn't point directly at the server),
+  `SSH_USERNAME` (the server account, e.g. your cPanel username), and
+  `REMOTE_PATH` (the absolute path to the app's directory on the server).
+  Set these once when forking/self-hosting
+  (*Settings → Secrets and variables → Actions*), never committed.
 - **Database migrations need no separate deploy step.** Schema changes
   ship as self-migrating code (`ensure_*_table()` / `ensure_*_column()`
   functions in `includes/functions.php` / `includes/harvester.php` that
