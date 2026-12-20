@@ -877,6 +877,97 @@ function url_hash(string $url): string {
  * yet. Guarded by a settings flag so the INFORMATION_SCHEMA check only
  * runs once, not on every insert.
  */
+/**
+ * items.translated_abstract_en -- a one-time-per-item cached English
+ * translation of a non-English item's title+abstract, used to widen
+ * classify_subjects() beyond the sparse foreign-language keyword lists in
+ * includes/subjects.php. Confirmed on production (2026-12-20): non-English
+ * items were landing in General at 2-5x the rate of English ones (e.g.
+ * Spanish 82%, Arabic 95%, vs English ~20-38%) because most subjects only
+ * have 1-3 foreign keyword variants per language against 5-12 English
+ * ones -- translating first lets every item use the full English
+ * vocabulary regardless of source language. Cached (not re-translated
+ * every sweep pass) since the free translate endpoint used here has no
+ * SLA and shouldn't be hit more than once per item.
+ */
+function ensure_items_translated_column(): void {
+    static $checked = false;
+    if ($checked) return;
+    $checked = true;
+
+    if (get_setting('items_translated_migrated', '') === '1') {
+        return;
+    }
+
+    $exists = (int) db()->query(
+        "SELECT COUNT(*) FROM information_schema.columns
+         WHERE table_schema = DATABASE() AND table_name = 'items' AND column_name = 'translated_abstract_en'"
+    )->fetchColumn();
+    if ($exists === 0) {
+        // NULL = never attempted, '' = attempted but translation failed/
+        // unavailable (don't keep retrying a permanently-failing item every
+        // sweep pass -- same NULL-vs-empty-string distinction as
+        // items.language elsewhere in this file).
+        db()->exec('ALTER TABLE items ADD COLUMN translated_abstract_en TEXT DEFAULT NULL');
+    }
+    set_setting('items_translated_migrated', '1');
+}
+
+/**
+ * Free, keyless translation via Google's public (unofficial) translate
+ * endpoint -- this is a free, self-updating catalog with no budget for a
+ * paid translation API (DeepL/Cloud Translate), and this endpoint needs no
+ * signup/key. Deliberately best-effort: returns null on any failure
+ * (network error, non-200, empty response) rather than throwing, since a
+ * failed translation should just leave classification running on the
+ * original text as it already did before this existed, never block it.
+ * Truncates input -- classify_subjects() only needs enough text to match
+ * keywords against, not a complete/perfect translation, and the endpoint's
+ * GET-based query string has practical length limits.
+ */
+function translate_to_english(string $text, string $lang): ?string {
+    $text = trim(mb_substr($text, 0, 1800));
+    if ($text === '') return null;
+    $url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl='
+        . urlencode($lang) . '&tl=en&dt=t&q=' . urlencode($text);
+    $body = safe_http_get($url);
+    if (!$body) return null;
+    $decoded = json_decode($body, true);
+    if (!is_array($decoded) || !isset($decoded[0]) || !is_array($decoded[0])) return null;
+    $translated = '';
+    foreach ($decoded[0] as $segment) {
+        if (isset($segment[0]) && is_string($segment[0])) {
+            $translated .= $segment[0];
+        }
+    }
+    $translated = trim($translated);
+    return $translated !== '' ? $translated : null;
+}
+
+/**
+ * Returns a non-English item's cached English translation, translating and
+ * caching it on first use if it hasn't been attempted yet. Returns null for
+ * English/unknown-language items (nothing to translate) or on translation
+ * failure -- callers should fall back to the original text in both cases,
+ * same as before this existed.
+ */
+function get_or_build_translation(int $itemId, string $text, ?string $lang): ?string {
+    if (!$lang || in_array(mb_strtolower($lang), ['en', 'eng'], true)) {
+        return null;
+    }
+    ensure_items_translated_column();
+    $stmt = db()->prepare('SELECT translated_abstract_en FROM items WHERE id = ?');
+    $stmt->execute([$itemId]);
+    $cached = $stmt->fetchColumn();
+    if ($cached !== false && $cached !== null) {
+        return $cached !== '' ? $cached : null;
+    }
+    $translated = translate_to_english($text, $lang);
+    db()->prepare('UPDATE items SET translated_abstract_en = ? WHERE id = ?')
+        ->execute([$translated ?? '', $itemId]);
+    return $translated;
+}
+
 function ensure_items_language_column(): void {
     static $checked = false;
     if ($checked) return;
@@ -1023,7 +1114,13 @@ function insert_item_if_new(array $fields, array $tagNames = [], ?string $primar
     // title+abstract+language -- correct regardless of how any individual
     // harvest path assembled $tagNames.
     $text = trim(($fields['title'] ?? '') . ' ' . ($fields['abstract'] ?? ''));
-    $ranked = classify_subjects($text, $fields['language'] ?? null);
+    // Non-English items get far fewer keyword matches (most subjects only
+    // have 1-3 foreign-language keyword variants vs 5-12 English ones) --
+    // appending a cached English translation lets them use the full
+    // English vocabulary too, without displacing the original-language
+    // match attempt (classify_subjects() is additive across more text).
+    $translated = get_or_build_translation($itemId, $text, $fields['language'] ?? null);
+    $ranked = classify_subjects($translated ? $text . ' ' . $translated : $text, $fields['language'] ?? null);
     $primarySlug = $ranked[0] ?? $primaryFallbackSlug;
     $secondarySlug = $ranked[1] ?? null;
 

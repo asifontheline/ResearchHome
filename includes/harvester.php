@@ -1608,7 +1608,16 @@ function sweep_backlog_batch(int $limit, ?float $deadline = null): array {
 
         $text = trim(($row['title'] ?? '') . ' ' . ($row['abstract'] ?? ''));
         $lang = $row['language'] ?? null;
-        $newMatches = classify_subjects($text, $lang);
+        // Non-English items get far fewer keyword matches (most subjects
+        // only have 1-3 foreign-language keyword variants vs 5-12 English
+        // ones) -- confirmed on production (2026-12-20): non-English items
+        // were landing in General at 2-5x the English rate. A cached
+        // English translation widens the same item to the full English
+        // vocabulary too, additively (never displaces the original-
+        // language attempt).
+        $translated = get_or_build_translation($lastId, $text, $lang);
+        $classifyText = $translated ? $text . ' ' . $translated : $text;
+        $newMatches = classify_subjects($classifyText, $lang);
 
         // No keyword match from title/abstract alone -- worth a live body
         // fetch before giving up. Folds together what used to be two
@@ -1620,7 +1629,7 @@ function sweep_backlog_batch(int $limit, ?float $deadline = null): array {
             if ($body) {
                 $enriched = enrich_from_fetched_body($body, $row['url']);
                 if ($enriched['language']) $lang = $enriched['language'];
-                $newMatches = classify_subjects($text . ' ' . $enriched['synopsis'], $lang);
+                $newMatches = classify_subjects($classifyText . ' ' . $enriched['synopsis'], $lang);
                 // Same fetch already parsed a language -- set it now rather
                 // than leaving backfill_language_batch() to redundantly
                 // re-fetch this exact URL later just to get it.
