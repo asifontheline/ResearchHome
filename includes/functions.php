@@ -1114,13 +1114,18 @@ function insert_item_if_new(array $fields, array $tagNames = [], ?string $primar
     // title+abstract+language -- correct regardless of how any individual
     // harvest path assembled $tagNames.
     $text = trim(($fields['title'] ?? '') . ' ' . ($fields['abstract'] ?? ''));
+    $ranked = classify_subjects($text, $fields['language'] ?? null);
     // Non-English items get far fewer keyword matches (most subjects only
     // have 1-3 foreign-language keyword variants vs 5-12 English ones) --
-    // appending a cached English translation lets them use the full
-    // English vocabulary too, without displacing the original-language
-    // match attempt (classify_subjects() is additive across more text).
-    $translated = get_or_build_translation($itemId, $text, $fields['language'] ?? null);
-    $ranked = classify_subjects($translated ? $text . ' ' . $translated : $text, $fields['language'] ?? null);
+    // only translate when the original-language attempt found nothing, so
+    // an item that already matched fine doesn't pay for a translation call
+    // it doesn't need.
+    if (!$ranked) {
+        $translated = get_or_build_translation($itemId, $text, $fields['language'] ?? null);
+        if ($translated) {
+            $ranked = classify_subjects($text . ' ' . $translated, $fields['language'] ?? null);
+        }
+    }
     $primarySlug = $ranked[0] ?? $primaryFallbackSlug;
     $secondarySlug = $ranked[1] ?? null;
 

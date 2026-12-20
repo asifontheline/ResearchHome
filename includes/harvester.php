@@ -1608,16 +1608,25 @@ function sweep_backlog_batch(int $limit, ?float $deadline = null): array {
 
         $text = trim(($row['title'] ?? '') . ' ' . ($row['abstract'] ?? ''));
         $lang = $row['language'] ?? null;
+        $classifyText = $text;
+        $newMatches = classify_subjects($classifyText, $lang);
         // Non-English items get far fewer keyword matches (most subjects
         // only have 1-3 foreign-language keyword variants vs 5-12 English
         // ones) -- confirmed on production (2026-12-20): non-English items
         // were landing in General at 2-5x the English rate. A cached
         // English translation widens the same item to the full English
-        // vocabulary too, additively (never displaces the original-
-        // language attempt).
-        $translated = get_or_build_translation($lastId, $text, $lang);
-        $classifyText = $translated ? $text . ' ' . $translated : $text;
-        $newMatches = classify_subjects($classifyText, $lang);
+        // vocabulary too. Only called when the original-language attempt
+        // found nothing -- confirmed on production the same day that
+        // translating unconditionally (even items that already matched
+        // fine on bare/prefixed keywords) badly slowed the sweep for no
+        // benefit, since a real match here never gets overridden anyway.
+        if (!$newMatches) {
+            $translated = get_or_build_translation($lastId, $text, $lang);
+            if ($translated) {
+                $classifyText = $text . ' ' . $translated;
+                $newMatches = classify_subjects($classifyText, $lang);
+            }
+        }
 
         // No keyword match from title/abstract alone -- worth a live body
         // fetch before giving up. Folds together what used to be two
