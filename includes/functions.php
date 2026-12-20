@@ -2047,6 +2047,16 @@ function is_junk_title(string $title): bool {
         // Libres") -- also empty-abstract, also shotgun-tagged (4 unrelated
         // subjects on zero real text).
         'guide for authors', 'archives |',
+        // 'statcounter' (2026-12-20): a single StatCounter analytics widget
+        // page (embedded on one journal's site) got crawled through
+        // dozens of StatCounter's own localized subdomains (fr., ru.,
+        // zh_CN., tr.statcounter.com, etc.), each one counted as a
+        // distinct "source" -- 4,383 catalog items, all the identical
+        // "Summary Stats | ... | Statcounter" widget page, zero of them an
+        // article. Title-based since the widget's own <title> always
+        // includes the product name regardless of which localized mirror
+        // served it.
+        'statcounter',
     ];
     foreach ($junkPatterns as $pattern) {
         if (str_contains($normalized, $pattern)) return true;
