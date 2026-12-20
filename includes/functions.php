@@ -968,6 +968,52 @@ function get_or_build_translation(int $itemId, string $text, ?string $lang): ?st
     return $translated;
 }
 
+/**
+ * Admin-only log of each sweep_backlog_batch() run (see
+ * run_sweep_backlog_loop() in harvester.php) -- added so the backfill
+ * pass's progress is visible on harvest_log.php instead of needing to be
+ * checked by hand over SSH every time. Most-recent-first, same convention
+ * as harvest_log itself.
+ */
+function ensure_sweep_log_table(): void {
+    static $checked = false;
+    if ($checked) return;
+    $checked = true;
+
+    if (get_setting('sweep_log_migrated', '') === '1') {
+        return;
+    }
+
+    db()->exec(
+        'CREATE TABLE IF NOT EXISTS sweep_log (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            ran_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            checked INT UNSIGNED NOT NULL DEFAULT 0,
+            retagged INT UNSIGNED NOT NULL DEFAULT 0,
+            rescued INT UNSIGNED NOT NULL DEFAULT 0,
+            upgraded INT UNSIGNED NOT NULL DEFAULT 0,
+            pruned INT UNSIGNED NOT NULL DEFAULT 0,
+            general_count INT UNSIGNED NOT NULL DEFAULT 0,
+            cursor_position INT UNSIGNED NOT NULL DEFAULT 0,
+            max_id INT UNSIGNED NOT NULL DEFAULT 0,
+            KEY ran_at (ran_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
+    );
+    set_setting('sweep_log_migrated', '1');
+}
+
+function log_sweep_run(array $totals): void {
+    ensure_sweep_log_table();
+    $progress = get_sweep_progress();
+    db()->prepare(
+        'INSERT INTO sweep_log (checked, retagged, rescued, upgraded, pruned, general_count, cursor_position, max_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    )->execute([
+        $totals['checked'], $totals['retagged'], $totals['rescued'], $totals['upgraded'], $totals['pruned'],
+        $progress['general_count'], $progress['cursor'], $progress['max_id'],
+    ]);
+}
+
 function ensure_items_language_column(): void {
     static $checked = false;
     if ($checked) return;

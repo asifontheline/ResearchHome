@@ -1757,6 +1757,26 @@ function sweep_backlog_batch(int $limit, ?float $deadline = null): array {
 }
 
 /**
+ * Runs sweep_backlog_batch() in a loop for up to $seconds wall-clock time,
+ * then logs the combined totals to sweep_log (see ensure_sweep_log_table()
+ * in functions.php) so progress is visible on harvest_log.php instead of
+ * needing to be checked by hand over SSH. Intended to be the one entry
+ * point for a long backfill pass -- whether triggered manually or, later,
+ * from cron -- so every run gets logged the same way.
+ */
+function run_sweep_backlog_loop(float $seconds): array {
+    $totals = ['checked' => 0, 'retagged' => 0, 'rescued' => 0, 'upgraded' => 0, 'pruned' => 0];
+    $deadline = microtime(true) + $seconds;
+    while (microtime(true) < $deadline) {
+        $r = sweep_backlog_batch(500, $deadline);
+        foreach ($totals as $k => $v) { $totals[$k] += $r[$k]; }
+        if ($r['checked'] === 0) break;
+    }
+    log_sweep_run($totals);
+    return $totals;
+}
+
+/**
  * Backfill for items.language on items added before language detection
  * existed (see ensure_items_language_column() in functions.php) -- same
  * "keep trying, don't just label it and move on" principle as

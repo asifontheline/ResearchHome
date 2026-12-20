@@ -27,6 +27,9 @@ $topSearches = db()->query(
      FROM search_log WHERE searched_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
      GROUP BY query ORDER BY times DESC LIMIT 20"
 )->fetchAll();
+ensure_sweep_log_table();
+$sweepRuns = db()->query('SELECT * FROM sweep_log ORDER BY ran_at DESC LIMIT 100')->fetchAll();
+$sweepProgressNow = get_sweep_progress();
 $trafficDays = get_traffic_days();
 $mapWindow = trim($_GET['map_date'] ?? 'all');
 if ($mapWindow !== 'all' && $mapWindow !== 'today' && !in_array($mapWindow, $trafficDays, true)) {
@@ -191,6 +194,38 @@ require __DIR__ . '/includes/header.php';
   </table>
 <?php else: ?>
   <p class="muted">None yet.</p>
+<?php endif; ?>
+
+<hr class="section-divider">
+
+<h2>Backlog sweep (subject reclassification)</h2>
+<p class="muted">
+  Each row is one background sweep pass re-running the primary/secondary subject
+  classifier (with translation for non-English items) over a slice of the catalog.
+  Currently: cursor <?= number_format($sweepProgressNow['cursor']) ?> /
+  <?= number_format($sweepProgressNow['max_id']) ?> (<?= $sweepProgressNow['percent'] ?>%) &middot;
+  General: <?= number_format($sweepProgressNow['general_count']) ?>.
+</p>
+<?php if ($sweepRuns): ?>
+  <table class="seed-table">
+    <thead><tr><th>Ran (UTC)</th><th>Checked</th><th>Retagged</th><th>Rescued</th><th>Upgraded off General</th><th>Pruned (junk)</th><th>General count</th><th>Cursor %</th></tr></thead>
+    <tbody>
+      <?php foreach ($sweepRuns as $s): ?>
+        <tr>
+          <td><?= h($s['ran_at']) ?></td>
+          <td><?= number_format((int)$s['checked']) ?></td>
+          <td><?= number_format((int)$s['retagged']) ?></td>
+          <td><?= number_format((int)$s['rescued']) ?></td>
+          <td><?= number_format((int)$s['upgraded']) ?></td>
+          <td><?= number_format((int)$s['pruned']) ?></td>
+          <td><?= number_format((int)$s['general_count']) ?></td>
+          <td><?= (int)$s['max_id'] > 0 ? round($s['cursor_position'] / $s['max_id'] * 100, 1) : 0 ?>%</td>
+        </tr>
+      <?php endforeach; ?>
+    </tbody>
+  </table>
+<?php else: ?>
+  <p class="muted">No sweep runs logged yet.</p>
 <?php endif; ?>
 
 <hr class="section-divider">
