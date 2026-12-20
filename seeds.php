@@ -110,6 +110,19 @@ require __DIR__ . '/includes/header.php';
 
 <?php foreach ($errors as $e): ?><p class="error"><?= h($e) ?></p><?php endforeach; ?>
 
+<?php
+  // Capped render -- confirmed on production (2026-12-20): with 1,861
+  // pending seeds, rendering every row made the approve/reject controls
+  // (previously only at the BOTTOM of the whole list) unreachable without
+  // scrolling through nearly 2,000 rows first. "Approve all pending" still
+  // acts on the full DB count regardless of this cap (its query re-selects
+  // from seed_urls directly, not from what's rendered here) -- only the
+  // per-row approve/reject and "Approve selected" checkboxes are limited
+  // to what's shown.
+  $pendingCap = 150;
+  $pendingShown = array_slice($pending, 0, $pendingCap);
+  $pendingHiddenCount = count($pending) - count($pendingShown);
+?>
 <?php if ($pending): ?>
   <h2>Pending review (<?= count($pending) ?>)</h2>
   <p class="muted">
@@ -122,43 +135,53 @@ require __DIR__ . '/includes/header.php';
        approve/reject forms without illegally nesting <form> elements. -->
   <form id="bulk-approve-form" method="post" onsubmit="return confirm('Approve every checked seed?');"></form>
 
-  <table class="seed-table">
-    <thead><tr>
-      <th><input type="checkbox" id="pending-select-all" title="Select all"></th>
-      <th>URL</th><th>Discovered via</th><th>Proposed</th><th></th>
-    </tr></thead>
-    <tbody>
-      <?php foreach ($pending as $s): ?>
-        <tr>
-          <td><input type="checkbox" class="pending-checkbox" name="ids[]" value="<?= (int)$s['id'] ?>" form="bulk-approve-form"></td>
-          <td><a href="<?= h($s['url']) ?>" target="_blank" rel="noopener noreferrer"><?= h($s['url']) ?></a></td>
-          <td><?= h($s['discovery_source']) ?></td>
-          <td><?= h(substr($s['added_at'], 0, 10)) ?></td>
-          <td>
-            <form method="post" class="inline-form">
-              <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
-              <input type="hidden" name="action" value="approve">
-              <button type="submit" class="link-button">approve</button>
-            </form>
-            <form method="post" class="inline-form" onsubmit="return confirm('Reject this proposed seed?');">
-              <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
-              <input type="hidden" name="action" value="delete">
-              <button type="submit" class="link-button">reject</button>
-            </form>
-          </td>
-        </tr>
-      <?php endforeach; ?>
-    </tbody>
-  </table>
-
+  <!-- Bulk actions moved ABOVE the table on purpose -- this is the fix for
+       "can't scroll to approve": with hundreds/thousands of pending rows,
+       burying the only approve-everything button at the bottom made it
+       practically unreachable. -->
   <p class="inline-form">
     <input type="hidden" name="action" value="approve_bulk" form="bulk-approve-form">
     <button type="submit" form="bulk-approve-form">Approve selected</button>
     <form method="post" class="inline-form" onsubmit="return confirm('Approve all <?= count($pending) ?> pending seeds?');">
       <input type="hidden" name="action" value="approve_all">
-      <button type="submit">Approve all pending</button>
+      <button type="submit"><strong>Approve all <?= count($pending) ?> pending</strong></button>
     </form>
+    <label><input type="checkbox" id="pending-select-all"> Select all shown</label>
   </p>
+
+  <div class="seed-group-scroll">
+    <table class="seed-table">
+      <thead><tr>
+        <th></th>
+        <th>URL</th><th>Discovered via</th><th>Proposed</th><th></th>
+      </tr></thead>
+      <tbody>
+        <?php foreach ($pendingShown as $s): ?>
+          <tr>
+            <td><input type="checkbox" class="pending-checkbox" name="ids[]" value="<?= (int)$s['id'] ?>" form="bulk-approve-form"></td>
+            <td><a href="<?= h($s['url']) ?>" target="_blank" rel="noopener noreferrer"><?= h($s['url']) ?></a></td>
+            <td><?= h($s['discovery_source']) ?></td>
+            <td><?= h(substr($s['added_at'], 0, 10)) ?></td>
+            <td>
+              <form method="post" class="inline-form">
+                <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
+                <input type="hidden" name="action" value="approve">
+                <button type="submit" class="link-button">approve</button>
+              </form>
+              <form method="post" class="inline-form" onsubmit="return confirm('Reject this proposed seed?');">
+                <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
+                <input type="hidden" name="action" value="delete">
+                <button type="submit" class="link-button">reject</button>
+              </form>
+            </td>
+          </tr>
+        <?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+  <?php if ($pendingHiddenCount > 0): ?>
+    <p class="muted">+<?= number_format($pendingHiddenCount) ?> more pending not shown here — use "Approve all pending" above to approve everything regardless.</p>
+  <?php endif; ?>
   <script>
     document.getElementById('pending-select-all')?.addEventListener('change', function () {
       document.querySelectorAll('.pending-checkbox').forEach(function (cb) { cb.checked = this.checked; }, this);

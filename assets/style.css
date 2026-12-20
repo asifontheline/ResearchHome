@@ -666,6 +666,10 @@ nav { display: flex; gap: 1rem; }
   .site-banner-live-dot { animation: none; }
 }
 
+.seed-group-scroll { max-height: 480px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; margin-top: 0.6rem; }
+.seed-group-scroll .seed-table { margin-top: 0; }
+.seed-group-scroll thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
+
 .seed-group { margin-top: 1rem; border: 1px solid var(--border); border-radius: 6px; padding: 0.6rem 0.8rem; }
 .seed-group summary { cursor: pointer; font-size: 0.95rem; padding: 0.2rem 0; }
 .seed-group[open] summary { margin-bottom: 0.3rem; border-bottom: 1px solid var(--border); padding-bottom: 0.6rem; }
