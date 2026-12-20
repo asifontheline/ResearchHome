@@ -188,30 +188,55 @@ $tickerText = 'ResHub (Research Hub) automatically discovers and catalogs freely
   </div>
 </div>
 
-<nav class="subject-bar">
-  <div class="top-links">
-    <a class="all-link active" href="/index.php">By Subject</a>
-    <span class="top-links-sep">&middot;</span>
-    <a class="all-link" href="/tags.php">By Tag</a>
-  </div>
-
-  <?php foreach ($grouped['groups'] as $parent => $subjects): ?>
-    <div class="subject-group">
-      <span class="subject-group-label"><?= h($parent) ?></span>
-      <div class="subject-pills">
-        <?php foreach ($subjects as $s): ?>
-          <a class="tag-pill <?= $tagSlug === $s['slug'] ? 'active' : '' ?>" href="<?= h(tag_url($s['slug'], $q, $sort)) ?>">
-            <?= h($s['label']) ?> <span class="count"><?= (int)$s['count'] ?></span>
-          </a>
-        <?php endforeach; ?>
-      </div>
+<div class="browse-layout">
+  <aside class="subject-sidebar">
+    <input type="search" id="subject-filter" class="subject-search" placeholder="Search subjects…" aria-label="Filter subject list">
+    <div class="subject-sidebar-links">
+      <a class="all-link active" href="/index.php">All</a>
+      <span class="top-links-sep">&middot;</span>
+      <a class="all-link" href="/tags.php">By Tag</a>
     </div>
-  <?php endforeach; ?>
+    <div class="subject-sidebar-scroll" id="subject-sidebar-scroll">
+      <?php foreach ($grouped['groups'] as $parent => $subjects): ?>
+        <div class="subject-sidebar-group">
+          <div class="subject-sidebar-group-label"><?= h($parent) ?></div>
+          <?php foreach ($subjects as $s): ?>
+            <a class="subject-sidebar-item <?= $tagSlug === $s['slug'] ? 'active' : '' ?>" data-label="<?= h(mb_strtolower($s['label'])) ?>" href="<?= h(tag_url($s['slug'], $q, $sort)) ?>">
+              <?= h($s['label']) ?> <span class="count"><?= (int)$s['count'] ?></span>
+            </a>
+          <?php endforeach; ?>
+        </div>
+      <?php endforeach; ?>
+      <p id="subject-filter-empty" class="muted" hidden>No subjects match.</p>
+    </div>
+    <?php if ($grouped['overflow_count'] > 0): ?>
+      <a class="tags-overflow-link" href="/tags.php">+<?= $grouped['overflow_count'] ?> more specialized topics &rarr;</a>
+    <?php endif; ?>
+  </aside>
 
-  <?php if ($grouped['overflow_count'] > 0): ?>
-    <a class="tags-overflow-link" href="/tags.php">+<?= $grouped['overflow_count'] ?> more specialized topics &rarr;</a>
-  <?php endif; ?>
-</nav>
+  <script>
+  (function () {
+    var input = document.getElementById('subject-filter');
+    var scroll = document.getElementById('subject-sidebar-scroll');
+    var empty = document.getElementById('subject-filter-empty');
+    if (!input || !scroll) return;
+    input.addEventListener('input', function () {
+      var q = this.value.trim().toLowerCase();
+      var anyVisibleAtAll = false;
+      scroll.querySelectorAll('.subject-sidebar-group').forEach(function (group) {
+        var anyVisible = false;
+        group.querySelectorAll('.subject-sidebar-item').forEach(function (item) {
+          var match = !q || item.getAttribute('data-label').indexOf(q) !== -1;
+          item.style.display = match ? '' : 'none';
+          if (match) anyVisible = true;
+        });
+        group.style.display = anyVisible ? '' : 'none';
+        if (anyVisible) anyVisibleAtAll = true;
+      });
+      if (empty) empty.hidden = anyVisibleAtAll;
+    });
+  })();
+  </script>
 
 <section class="content">
   <?php if (($_GET['reported'] ?? '') === 'removed'): ?>
@@ -327,5 +352,6 @@ $tickerText = 'ResHub (Research Hub) automatically discovers and catalogs freely
     </nav>
   <?php endif; ?>
 </section>
+</div>
 
 <?php require __DIR__ . '/includes/footer.php'; ?>
