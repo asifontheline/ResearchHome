@@ -1102,7 +1102,7 @@ function arxiv_category_label(string $code): string {
  * trigger another resync by bumping SUBJECT_KEYWORDS_VERSION, the same
  * self-migrating shape as every other ensure_*() function in this file.
  */
-const SUBJECT_KEYWORDS_VERSION = '6';
+const SUBJECT_KEYWORDS_VERSION = '7';
 
 /**
  * Version 3 correction: bare generic adjectives added in version 2 (aiming
@@ -1125,7 +1125,11 @@ const SUBJECT_KEYWORDS_VERSION = '6';
  * them, leaving only the properly language-scoped versions.
  */
 const KEYWORD_REMOVALS = [
-    'history' => ['historical', 'histoire', 'historia', 'geschichte', 'история'],
+    // 'history' (2026-12-20): bare noun mistagging unrelated articles the
+    // same way 'historical' already was -- "interaction histories" in an
+    // AI/RL paper, "version history", "medical/case history" in clinical
+    // papers. Confirmed sampling the top subject tags for accuracy.
+    'history' => ['historical', 'histoire', 'historia', 'geschichte', 'история', 'history'],
     'philosophy' => ['philosophical', 'philosophie', 'filosofia'],
     'biology' => ['biological', 'biologie', 'biologia'],
     'chemistry' => ['chemical', 'chimie', 'quimica', 'chemie'],
@@ -1925,10 +1929,32 @@ function is_junk_title(string $title): bool {
         // 'presse & mag'/'news and media' above but too long for the
         // short-title generic-hub-titles list.
         'reserve workstations', 'presse et revues',
+        // Confirmed on production (2026-12-20), sampling the top subject
+        // tags for accuracy: a journal's "Guide for authors" page (e.g.
+        // "Annals of Spiru Haret University ... - Guide for authors") has
+        // no abstract at all, which sends it through sweep_backlog_batch()'s
+        // live-body-fetch fallback -- that fetch pulls in the editorial
+        // boilerplate page's full nav/footer text, which then shotgun-
+        // matches half a dozen unrelated subject keywords (seen tagging
+        // one such page Philosophy). Same failure mode as the listing-page
+        // patterns above, just not caught by them since this isn't an
+        // "Archive"/"browse" URL path -- it's a real guide page, just never
+        // an article. 'archives |' catches a journal-section-archive index
+        // page using the same "Section | SiteName" title format as the
+        // PLOS-style hub pages below (e.g. "Revista Archives | Letras
+        // Libres") -- also empty-abstract, also shotgun-tagged (4 unrelated
+        // subjects on zero real text).
+        'guide for authors', 'archives |',
     ];
     foreach ($junkPatterns as $pattern) {
         if (str_contains($normalized, $pattern)) return true;
     }
+    // Bare journal-issue-listing titles ("Vol. 45 No. 4 (2026): JOURNAL
+    // NAME") -- confirmed on production (2026-12-20) tagging a real example
+    // (Nigerian Journal of Technology) with 10 unrelated subjects off an
+    // empty abstract, same live-body-fetch shotgun-matching failure mode as
+    // the 'guide for authors'/'archives |' patterns above.
+    if (preg_match('/^vol(ume)?\.?\s*\d+\s*,?\s*no\.?\s*\d+/i', $normalized)) return true;
     return false;
 }
 

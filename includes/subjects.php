@@ -165,7 +165,14 @@ return [
     // 'law'/'regulation' once did -- "historical control group" in a
     // clinical trial, "historical data" in any quantitative field, etc.
     // are everyday phrasing with nothing to do with the History subject.
-    'history' => ['label' => 'History', 'parent' => 'Humanities & Law', 'keywords' => ['history', 'archaeology', 'historiography', 'fr:histoire', 'es:historia', 'de:geschichte', 'ru:история']],
+    // 'history' (bare noun) removed after confirming on production
+    // (2026-12-20) it was mistagging unrelated articles the same way bare
+    // 'historical' already was -- "interaction histories" in an AI/RL
+    // paper, "version history", "medical history"/"case history" in any
+    // clinical paper, etc. are everyday phrasing with nothing to do with
+    // the History subject. 'historiography'/'archaeology' are specific
+    // enough to keep.
+    'history' => ['label' => 'History', 'parent' => 'Humanities & Law', 'keywords' => ['archaeology', 'historiography', 'fr:histoire', 'es:historia', 'de:geschichte', 'ru:история']],
     // 'philosophical' removed for the same reason -- "philosophical
     // implications of X" is common transitional phrasing across many
     // disciplines' writing, not specific to the Philosophy subject.

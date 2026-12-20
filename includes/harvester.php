@@ -1685,6 +1685,27 @@ function sweep_backlog_batch(int $limit, ?float $deadline = null): array {
                     ->execute([$rankValue, $lastId, $addedTagIds[$newMatches[$pos]]]);
             }
         }
+        // One-time rank backfill for items whose tags all predate the rank
+        // column/primary-secondary feature entirely -- the "don't reshuffle
+        // an already-ranked tag" rule above only ever applies to a tag that
+        // HAS a rank already; an item that's never had one would otherwise
+        // never get one, since from this sweep's perspective none of its
+        // pre-existing tags are ever "newly added" again. Confirmed on
+        // production (2026-12-20): sampling the top subject tags for
+        // accuracy, every pre-existing multi-tag item had rank=NULL across
+        // the board. Only fires when NO current taxonomy tag has a rank yet
+        // (never touches an item that's already been ranked once).
+        if ($currentTaxonomyTags && !array_filter($currentTaxonomyTags, fn($t) => $t['rank'] !== null)) {
+            $currentTagIdBySlug = [];
+            foreach ($currentNonGeneralTaxonomyTags as $t) { $currentTagIdBySlug[$t['slug']] = $t['id']; }
+            foreach ($addedTagIds as $slug => $tagId) { $currentTagIdBySlug[$slug] = $tagId; }
+            foreach ([0 => 1, 1 => 2] as $pos => $rankValue) {
+                if (isset($newMatches[$pos], $currentTagIdBySlug[$newMatches[$pos]])) {
+                    db()->prepare('UPDATE item_tags SET `rank` = ? WHERE item_id = ? AND tag_id = ?')
+                        ->execute([$rankValue, $lastId, $currentTagIdBySlug[$newMatches[$pos]]]);
+                }
+            }
+        }
 
         if ($newMatches && $hasGeneral) {
             // Upgraded away from the fallback -- drop 'general' now that a
