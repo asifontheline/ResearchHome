@@ -3,14 +3,13 @@ require_once __DIR__ . '/includes/functions.php';
 require_once __DIR__ . '/includes/auth.php';
 require_login();
 
-// Webpage only shows the last 3 days -- older rows stay in the table
+// Webpage only shows the latest 10 runs -- older rows stay in the table
 // untouched (nothing here deletes anything), just not rendered on this
-// page. LIMIT 2000 is a safety cap against a pathological runaway, not
-// the real limit -- 3 days of validator (every 5 min) + harvest (every
-// 15 min) + discovery (every 30 min) runs is normally well under that.
+// page. Was "last 3 days", but validator (every 5 min) + harvest (every
+// 15 min) + discovery (every 30 min) runs over 3 days made this section
+// too long to be useful at a glance.
 $runs = db()->query(
-    "SELECT * FROM harvest_log WHERE started_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)
-     ORDER BY started_at DESC LIMIT 2000"
+    "SELECT * FROM harvest_log ORDER BY started_at DESC LIMIT 10"
 )->fetchAll();
 $activity = get_harvest_activity_by_source(30);
 $traffic = get_traffic_summary();
@@ -233,7 +232,7 @@ require __DIR__ . '/includes/header.php';
 <h2>Items added, last 30 days</h2>
 <?= render_activity_chart($activity) ?>
 
-<h2>Runs (last 3 days)</h2>
+<h2>Runs (latest 10)</h2>
 <button type="button" id="run-harvest-btn">Run harvest now</button>
 <button type="button" id="run-discover-btn">Run discovery now</button>
 <button type="button" id="run-validator-btn">Run validator now</button>
