@@ -638,16 +638,51 @@ function prune_orphaned_tags(array $tagIds): int {
     return $stmt->rowCount();
 }
 
-function set_item_tags(int $itemId, array $tagIds): void {
+/**
+ * Self-migrating -- adds item_tags.rank (1 = primary subject, 2 =
+ * secondary, NULL = any other tag: arXiv categories, Crossref/OpenAlex
+ * subjects, manual tags). Same pattern as every other ensure_*() column
+ * migration in this file. 2026-12-19: added alongside classify_subjects()
+ * returning best-match-first instead of an unordered set, so an item's
+ * strongest and second-strongest keyword match can be recorded as such
+ * rather than just folded into one undifferentiated tag pile.
+ */
+function ensure_item_tags_rank_column(): void {
+    static $checked = false;
+    if ($checked) return;
+    $checked = true;
+
+    if (get_setting('item_tags_rank_migrated', '') === '1') {
+        return;
+    }
+
+    $exists = (int) db()->query(
+        "SELECT COUNT(*) FROM information_schema.columns
+         WHERE table_schema = DATABASE() AND table_name = 'item_tags' AND column_name = 'rank'"
+    )->fetchColumn();
+    if ($exists === 0) {
+        db()->exec('ALTER TABLE item_tags ADD COLUMN `rank` TINYINT UNSIGNED DEFAULT NULL');
+    }
+    set_setting('item_tags_rank_migrated', '1');
+}
+
+/**
+ * $rankByTagId (optional): tag_id => 1 (primary) or 2 (secondary) for any
+ * of the ids in $tagIds; every id not present gets rank NULL. Callers that
+ * don't care about primary/secondary (manual admin edits, etc.) just omit
+ * it, same behavior as before this parameter existed.
+ */
+function set_item_tags(int $itemId, array $tagIds, array $rankByTagId = []): void {
+    ensure_item_tags_rank_column();
     $pdo = db();
     $oldStmt = $pdo->prepare('SELECT tag_id FROM item_tags WHERE item_id = ?');
     $oldStmt->execute([$itemId]);
     $oldTagIds = array_column($oldStmt->fetchAll(), 'tag_id');
 
     $pdo->prepare('DELETE FROM item_tags WHERE item_id = ?')->execute([$itemId]);
-    $stmt = $pdo->prepare('INSERT INTO item_tags (item_id, tag_id) VALUES (?, ?)');
+    $stmt = $pdo->prepare('INSERT INTO item_tags (item_id, tag_id, `rank`) VALUES (?, ?, ?)');
     foreach ($tagIds as $tagId) {
-        $stmt->execute([$itemId, $tagId]);
+        $stmt->execute([$itemId, $tagId, $rankByTagId[$tagId] ?? null]);
     }
 
     // Only tags this item dropped can possibly have been orphaned by this
@@ -673,11 +708,20 @@ function delete_item(int $itemId): void {
     }
 }
 
+/**
+ * Primary (rank=1), then secondary (rank=2), then everything else
+ * alphabetically -- so a caller that just wants "the subject" can take
+ * $tags[0] without a separate query, while callers that want the full
+ * tag list (same as before this function gained ranking) still get one,
+ * just with the two ranked ones pinned to the front instead of wherever
+ * they'd fall alphabetically.
+ */
 function get_item_tags(int $itemId): array {
+    ensure_item_tags_rank_column();
     $stmt = db()->prepare(
-        'SELECT t.id, t.name, t.slug FROM tags t
+        'SELECT t.id, t.name, t.slug, it.rank FROM tags t
          JOIN item_tags it ON it.tag_id = t.id
-         WHERE it.item_id = ? ORDER BY t.name'
+         WHERE it.item_id = ? ORDER BY (it.rank IS NULL), it.rank, t.name'
     );
     $stmt->execute([$itemId]);
     return $stmt->fetchAll();
@@ -883,7 +927,25 @@ function current_validation_group(): int {
     return intdiv((int) date('i'), 10) % 6;
 }
 
-function insert_item_if_new(array $fields, array $tagNames = []): ?int {
+/**
+ * $primaryFallbackSlug: the seed/search subject that led the harvester to
+ * this item (every api_harvest_*() function already has this as its own
+ * $subjectSlug argument), used as the item's primary subject ONLY when
+ * classify_subjects() itself finds nothing in the title+abstract text.
+ * Without this, an item from a highly specialized source (PubMed
+ * especially -- confirmed on production, 2026-12-19: 2,519 PubMed items
+ * with real, substantial abstracts that our necessarily-generic keyword
+ * list still couldn't match) falls all the way to General even though we
+ * already know, with certainty, which subject it's relevant to -- that's
+ * the literal reason the harvest searched for it in the first place.
+ * General is now reserved for the case that's actually true nothing: no
+ * keyword match AND no known seed subject (e.g. a seed-less generic-crawl
+ * discovery). $tagNames still carries whatever else the caller already
+ * computed (source-provided categories, the same seed slug, etc.) and is
+ * merged in as before; this parameter only changes what happens when
+ * everything else comes up empty.
+ */
+function insert_item_if_new(array $fields, array $tagNames = [], ?string $primaryFallbackSlug = null): ?int {
     if (is_junk_title($fields['title'] ?? '')) {
         return null;
     }
@@ -932,11 +994,36 @@ function insert_item_if_new(array $fields, array $tagNames = []): ?int {
     // away -- see assign_next_validation_group()'s own comment for why.
     assign_next_validation_group($itemId);
 
-    // 'general' (subjects.php) whenever nothing else applied -- no source
-    // category, no seed subject, no classify_subjects() keyword match.
+    // Re-run classify_subjects() here (independent of whatever the caller
+    // already computed into $tagNames) specifically to get a reliable,
+    // ranked primary/secondary pair straight from this item's own stored
+    // title+abstract+language -- correct regardless of how any individual
+    // harvest path assembled $tagNames.
+    $text = trim(($fields['title'] ?? '') . ' ' . ($fields['abstract'] ?? ''));
+    $ranked = classify_subjects($text, $fields['language'] ?? null);
+    $primarySlug = $ranked[0] ?? $primaryFallbackSlug;
+    $secondarySlug = $ranked[1] ?? null;
+
+    // 'general' (subjects.php) only when truly nothing applies -- no
+    // keyword match, no seed subject, no source-provided category.
     // Guarantees no item is ever left with zero tags, regardless of which
     // harvest path added it.
-    set_item_tags($itemId, resolve_tag_ids(implode(',', $tagNames ?: ['general'])));
+    $finalNames = array_values(array_unique(array_merge($ranked, $tagNames)));
+    if (!$finalNames) {
+        $finalNames = $primaryFallbackSlug !== null ? [$primaryFallbackSlug] : ['general'];
+    }
+    $tagIds = resolve_tag_ids(implode(',', $finalNames));
+
+    $rankByTagId = [];
+    if ($primarySlug !== null) {
+        $ids = resolve_tag_ids($primarySlug);
+        if ($ids) $rankByTagId[$ids[0]] = 1;
+    }
+    if ($secondarySlug !== null) {
+        $ids = resolve_tag_ids($secondarySlug);
+        if ($ids) $rankByTagId[$ids[0]] = 2;
+    }
+    set_item_tags($itemId, $tagIds, $rankByTagId);
 
     return $itemId;
 }
@@ -1216,13 +1303,25 @@ function parse_subject_keyword(string $entry): array {
  * over-test than to silently classify nothing just because language
  * detection itself came back empty.
  */
+/**
+ * Returns matching subject slugs ORDERED BEST-MATCH-FIRST, not just an
+ * unordered set -- "best" meaning the subject with the most distinct
+ * keyword hits in $text. This is what lets a caller treat $matches[0] as
+ * the item's primary subject and $matches[1] as its secondary one
+ * (2026-12-19: see insert_item_if_new()/sweep_backlog_batch(), which do
+ * exactly that) without changing this function's return type or any of
+ * its ~14 existing call sites that only ever treated the result as a
+ * flat, unordered list of slugs (array_merge, in_array, implode, a bare
+ * truthy check) -- all of that code keeps working unchanged, since a
+ * sorted flat array of slugs is still a flat array of slugs.
+ */
 function classify_subjects(string $text, ?string $lang = null, bool $debug = false): array {
     $subjects = get_subjects();
     $originalLen = mb_strlen($text);
     $text = mb_strtolower($text);
     $loweredLen = mb_strlen($text);
     $lang = $lang ? mb_strtolower(trim($lang)) : null;
-    $matches = [];
+    $scores = []; // slug => number of distinct keywords matched
     $keywordsTested = 0;
     $pcreErrors = 0;
     $firstPcreError = null;
@@ -1264,11 +1363,20 @@ function classify_subjects(string $text, ?string $lang = null, bool $debug = fal
             }
             if ($result === false) $pcreErrors++;
             if ($result === 1) {
-                $matches[] = $slug;
-                break;
+                // No `break` -- keep counting every distinct keyword of
+                // this subject that hits, instead of stopping at the
+                // first one, so subjects can actually be ranked by match
+                // strength rather than just "matched at all."
+                $scores[$slug] = ($scores[$slug] ?? 0) + 1;
             }
         }
     }
+    // Stable sort by score descending -- ties keep subjects.php's own
+    // definition order (PHP's arsort() is stable since 8.0), same
+    // deterministic tie-breaking the old first-match-wins code effectively
+    // had.
+    arsort($scores);
+    $matches = array_keys($scores);
     if ($debug && PHP_SAPI === 'cli') {
         printf(
             "%s [classify-debug] taxonomy_subjects=%d lang=%s text_len=%d->%d(lowered) keywords_tested=%d pcre_errors=%d matches=%d%s\n",

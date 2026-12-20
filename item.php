@@ -49,8 +49,13 @@ require __DIR__ . '/includes/header.php';
   <?php endif; ?>
 
   <div class="item-tags">
-    <?php foreach ($itemTags as $t): ?>
-      <a class="tag-pill" href="/index.php?tag=<?= h($t['slug']) ?>"><?= h($t['name']) ?></a>
+    <?php foreach ($itemTags as $t):
+      // get_item_tags() already orders primary (rank=1) then secondary
+      // (rank=2) first -- just style them differently here, same list,
+      // same links, no separate query.
+      $pillClass = 'tag-pill' . ($t['rank'] == 1 ? ' tag-pill-primary' : ($t['rank'] == 2 ? ' tag-pill-secondary' : ''));
+    ?>
+      <a class="<?= $pillClass ?>" href="/index.php?tag=<?= h($t['slug']) ?>"><?= h($t['name']) ?></a>
     <?php endforeach; ?>
   </div>
 

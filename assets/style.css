@@ -374,6 +374,21 @@ nav { display: flex; gap: 1rem; }
   font-size: 0.8rem;
   color: var(--text);
 }
+/* Primary/secondary subject -- the item's strongest and second-strongest
+   keyword match (or seed-subject fallback), set by classify_subjects()'s
+   ranked output. Everything else (arXiv categories, source-provided
+   subjects, manual tags) stays the plain pill style above. */
+.tag-pill-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.tag-pill-secondary {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
 
 .empty-state { color: var(--muted); }
 .search-empty-state { max-width: 600px; margin: 0 auto; text-align: center; }

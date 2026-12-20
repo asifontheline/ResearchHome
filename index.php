@@ -279,8 +279,10 @@ $tickerText = 'ResHub (Research Hub) automatically discovers and catalogs freely
         <?php if ($item['authors']): ?><p class="item-authors"><?= h($item['authors']) ?></p><?php endif; ?>
         <?php if ($item['abstract']): ?><p class="item-abstract"><?= h(mb_strimwidth($item['abstract'], 0, 220, '…')) ?></p><?php endif; ?>
         <div class="item-tags">
-          <?php foreach ($itemTags as $t): ?>
-            <a class="tag-pill" href="/index.php?tag=<?= h($t['slug']) ?>"><?= h($t['name']) ?></a>
+          <?php foreach ($itemTags as $t):
+            $pillClass = 'tag-pill' . ($t['rank'] == 1 ? ' tag-pill-primary' : ($t['rank'] == 2 ? ' tag-pill-secondary' : ''));
+          ?>
+            <a class="<?= $pillClass ?>" href="/index.php?tag=<?= h($t['slug']) ?>"><?= h($t['name']) ?></a>
           <?php endforeach; ?>
         </div>
       </article>

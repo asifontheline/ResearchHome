@@ -273,7 +273,7 @@ function api_harvest_arxiv(string $subjectSlug, string $keyword, int $max = 8): 
             'source_name' => 'arXiv',
             'published_date' => date('Y-m-d', strtotime((string)$entry->published)),
             'language' => 'en', // arXiv doesn't report one; near-universally English in practice
-        ], $tags);
+        ], $tags, $subjectSlug);
         if ($id) $added++;
     }
     return ['added' => $added];
@@ -319,7 +319,7 @@ function api_harvest_crossref(string $subjectSlug, string $keyword, int $max = 8
             'published_date' => $published,
             'citation_count' => $msg['is-referenced-by-count'] ?? null,
             'language' => $itemLang,
-        ], $tags);
+        ], $tags, $subjectSlug);
         if ($id) $added++;
     }
     return ['added' => $added];
@@ -358,7 +358,7 @@ function api_harvest_pubmed(string $subjectSlug, string $keyword, int $max = 8):
             'authors' => $meta['authors'], 'abstract' => $meta['abstract'],
             'source_name' => 'PubMed', 'published_date' => $meta['published_date'],
             'language' => $meta['language'] ?? null,
-        ], $tags);
+        ], $tags, $subjectSlug);
         if ($id) $added++;
     }
     return ['added' => $added];
@@ -413,7 +413,7 @@ function api_harvest_openalex(string $subjectSlug, string $keyword, int $max = 8
             'published_date' => $work['publication_date'] ?? null,
             'citation_count' => $work['cited_by_count'] ?? null,
             'language' => $itemLang,
-        ], $tags);
+        ], $tags, $subjectSlug);
         if ($id) $added++;
     }
     return ['added' => $added];
@@ -454,7 +454,7 @@ function api_harvest_semanticscholar(string $subjectSlug, string $keyword, int $
             'source_name' => 'Semantic Scholar',
             'published_date' => isset($paper['year']) ? "{$paper['year']}-01-01" : null,
             'citation_count' => $paper['citationCount'] ?? null,
-        ], $tags);
+        ], $tags, $subjectSlug);
         if ($id) $added++;
     }
     return ['added' => $added];
@@ -499,7 +499,7 @@ function api_harvest_patentsview(string $subjectSlug, string $keyword, int $max 
             'source_name' => 'USPTO',
             'published_date' => $p['patent_date'] ?? null,
             'language' => 'en',
-        ], $tags);
+        ], $tags, $subjectSlug);
         if ($id) $added++;
     }
     return ['added' => $added];
@@ -545,7 +545,7 @@ function api_harvest_youtube(string $subjectSlug, string $keyword, int $max = 8)
             'published_date' => isset($snippet['publishedAt']) ? substr($snippet['publishedAt'], 0, 10) : null,
             'image_url' => $thumb,
             'content_type' => 'video',
-        ], $tags);
+        ], $tags, $subjectSlug);
         if ($id) $added++;
     }
     return ['added' => $added];
@@ -587,7 +587,7 @@ function api_harvest_vimeo(string $subjectSlug, string $keyword, int $max = 8): 
             'published_date' => $published ? substr($published, 0, 10) : null,
             'image_url' => $thumb,
             'content_type' => 'video',
-        ], $tags);
+        ], $tags, $subjectSlug);
         if ($id) $added++;
     }
     return ['added' => $added];
@@ -1355,7 +1355,7 @@ function process_queue_batch(int $limit = 20, ?float $deadline = null): array {
                 'authors' => $meta['authors'], 'abstract' => $meta['abstract'],
                 'source_name' => $meta['source_name'], 'published_date' => $meta['published_date'],
                 'image_url' => $meta['image_url'], 'language' => $meta['language'] ?? null,
-            ], $subjects);
+            ], $subjects, $row['subject_slug'] ?: null);
 
             if ($id) $added++;
             db()->prepare("UPDATE crawl_queue SET status='done', processed_at=NOW() WHERE id=?")->execute([$row['id']]);
@@ -1534,6 +1534,24 @@ function check_links_batch(int $limit = 8, ?float $deadline = null): array {
  * single sweep, for every still-General item, forever -- a wasted
  * DELETE+INSERT on every pass for no behavioral change.
  */
+/**
+ * Known single-domain sources whose own identity is itself a reliable
+ * subject signal -- used by sweep_backlog_batch() as a last resort only
+ * when classify_subjects() finds nothing at all, same spirit as the
+ * seed-subject fallback insert_item_if_new() now uses for brand-new
+ * items. PubMed indexes biomedical/life-sciences literature exclusively,
+ * so 'medicine' is defensible for any of its items our (necessarily
+ * generic) keyword list can't independently match -- confirmed on
+ * production (2026-08-28, recurring 2026-12-19): this was the single
+ * largest contributor to General, 1,000+ items at a time, precisely
+ * because no per-item fallback like this existed yet. Deliberately
+ * narrow -- arXiv/Crossref/OpenAlex/Semantic Scholar/PatentsView span
+ * every field, so no single subject is a safe default for any of them.
+ */
+const SOURCE_SUBJECT_FALLBACK = [
+    'PubMed' => 'medicine',
+];
+
 function sweep_backlog_batch(int $limit, ?float $deadline = null): array {
     $taxonomySlugs = array_keys(get_subjects());
 
@@ -1543,7 +1561,7 @@ function sweep_backlog_batch(int $limit, ?float $deadline = null): array {
         return ['checked' => 0, 'retagged' => 0, 'rescued' => 0, 'upgraded' => 0, 'pruned' => 0, 'wrapped' => false];
     }
 
-    $stmt = db()->prepare('SELECT id, title, url, abstract, language FROM items WHERE id > ? ORDER BY id ASC LIMIT ' . (int) $limit);
+    $stmt = db()->prepare('SELECT id, title, url, abstract, language, source_name FROM items WHERE id > ? ORDER BY id ASC LIMIT ' . (int) $limit);
     $stmt->execute([$cursor]);
     $rows = $stmt->fetchAll();
 
@@ -1635,14 +1653,37 @@ function sweep_backlog_batch(int $limit, ?float $deadline = null): array {
         // the deliberate, evidence-based KEYWORD_REMOVALS pass instead --
         // that is the right mechanism for "this specific tag is wrong,"
         // not a blind per-item reconciliation on every sweep tick.
+        // Last resort for an item still stuck with no real keyword match at
+        // all: a known single-domain source (SOURCE_SUBJECT_FALLBACK) is
+        // itself a reliable subject signal, same reasoning
+        // insert_item_if_new() now applies to brand-new items. Only kicks
+        // in when there's genuinely nothing better (no keyword match, no
+        // other real tag already present) -- never overrides a real match
+        // or a tag from elsewhere.
+        if (!$newMatches && $otherTagCount === 0 && isset(SOURCE_SUBJECT_FALLBACK[$row['source_name'] ?? ''])) {
+            $newMatches = [SOURCE_SUBJECT_FALLBACK[$row['source_name']]];
+        }
+
         $changed = false;
         $removedTagIds = [];
         $currentNonGeneralSlugs = array_column($currentNonGeneralTaxonomyTags, 'slug');
+        $addedTagIds = [];
         foreach (array_diff($newMatches, $currentNonGeneralSlugs) as $slug) {
             foreach (resolve_tag_ids($slug) as $tagId) {
                 db()->prepare('INSERT IGNORE INTO item_tags (item_id, tag_id) VALUES (?, ?)')->execute([$lastId, $tagId]);
+                $addedTagIds[$slug] = $tagId;
             }
             $changed = true;
+        }
+        // Primary/secondary rank for whichever of the top two matches are
+        // newly added this pass -- an already-present tag (from an earlier
+        // sweep, or insert_item_if_new()) keeps whatever rank it already
+        // has rather than being reshuffled every time the sweep revisits it.
+        foreach ([0 => 1, 1 => 2] as $pos => $rankValue) {
+            if (isset($newMatches[$pos], $addedTagIds[$newMatches[$pos]])) {
+                db()->prepare('UPDATE item_tags SET `rank` = ? WHERE item_id = ? AND tag_id = ?')
+                    ->execute([$rankValue, $lastId, $addedTagIds[$newMatches[$pos]]]);
+            }
         }
 
         if ($newMatches && $hasGeneral) {
@@ -1656,8 +1697,9 @@ function sweep_backlog_batch(int $limit, ?float $deadline = null): array {
             $changed = true;
         } elseif (!$newMatches && $otherTagCount === 0 && !$hasGeneral) {
             // Genuinely zero tags of any kind even after the rescue fetch
-            // above -- 'general' closes this out for good instead of
-            // leaving it zero-tagged until some future sweep.
+            // above (and no source-based fallback either) -- 'general'
+            // closes this out for good instead of leaving it zero-tagged
+            // until some future sweep.
             set_item_tags($lastId, resolve_tag_ids('general'));
             $rescued++;
             $changed = false; // set_item_tags() already applied it directly
