@@ -80,7 +80,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $pending = db()->query("SELECT * FROM seed_urls WHERE discovered = 1 AND active = 0 ORDER BY added_at DESC")->fetchAll();
-$active = db()->query("SELECT * FROM seed_urls WHERE NOT (discovered = 1 AND active = 0) ORDER BY added_at DESC")->fetchAll();
+$allOther = db()->query("SELECT * FROM seed_urls WHERE NOT (discovered = 1 AND active = 0) ORDER BY added_at DESC")->fetchAll();
+
+// Split the (potentially huge) non-pending list into groups so the page
+// stays short and "Pending review" never ends up buried a few hundred
+// rows down -- each group is its own <details>, collapsed by default
+// except "Active", so the page opens short no matter how many seeds exist.
+$activeSeeds = $disabledSeeds = $permDisabledSeeds = [];
+foreach ($allOther as $s) {
+    if ($s['permanently_disabled']) {
+        $permDisabledSeeds[] = $s;
+    } elseif (!$s['active']) {
+        $disabledSeeds[] = $s;
+    } else {
+        $activeSeeds[] = $s;
+    }
+}
 
 $pageTitle = 'Seed URLs';
 require __DIR__ . '/includes/header.php';
@@ -168,50 +183,72 @@ require __DIR__ . '/includes/header.php';
   <button type="submit">Add seed</button>
 </form>
 
+<?php
+function render_seed_group_table(array $seeds): void {
+    ?>
+    <table class="seed-table">
+      <thead><tr><th>URL</th><th>Subject</th><th>Active</th><th>Last crawled</th><th>Successful fetches</th><th>Failed fetches</th><th>Block cycles</th><th></th></tr></thead>
+      <tbody>
+        <?php foreach ($seeds as $s): ?>
+          <tr>
+            <td><a href="<?= h($s['url']) ?>" target="_blank" rel="noopener noreferrer"><?= h($s['url']) ?></a></td>
+            <td><?= h(subject_label($s['subject_slug'])) ?></td>
+            <td><?= $s['active'] ? 'yes' : 'no' ?></td>
+            <td><?= h($s['last_crawled_at'] ?? 'never') ?></td>
+            <td><?= (int)$s['successful_fetches'] ?></td>
+            <td>
+              <?= (int)$s['failed_fetches'] ?><?= (int)$s['failed_fetches'] >= 3 && !$s['active'] ? ' — auto-disabled' : '' ?>
+              <?php if ($s['first_failed_at'] && $s['active']): ?>
+                <span class="muted">(failing <?= round((time() - strtotime($s['first_failed_at'])) / 86400, 1) ?>/<?= SEED_FAILURE_MIN_DAYS ?> days)</span>
+              <?php endif; ?>
+            </td>
+            <td>
+              <?php if ($s['permanently_disabled']): ?>
+                <strong><?= (int)$s['block_cycles'] ?>/7 — permanently disabled</strong>
+              <?php elseif ((int)$s['block_cycles'] > 0): ?>
+                <?= (int)$s['block_cycles'] ?>/7
+              <?php else: ?>
+                —
+              <?php endif; ?>
+            </td>
+            <td>
+              <form method="post" class="inline-form">
+                <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
+                <input type="hidden" name="action" value="toggle">
+                <button type="submit" class="link-button"><?= $s['active'] ? 'disable' : 'enable' ?></button>
+              </form>
+              <form method="post" class="inline-form" onsubmit="return confirm('Delete this seed?');">
+                <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
+                <input type="hidden" name="action" value="delete">
+                <button type="submit" class="link-button">delete</button>
+              </form>
+            </td>
+          </tr>
+        <?php endforeach; ?>
+        <?php if (!$seeds): ?>
+          <tr><td colspan="8" class="muted">None.</td></tr>
+        <?php endif; ?>
+      </tbody>
+    </table>
+    <?php
+}
+?>
+
 <h2>Active &amp; disabled seeds</h2>
-<table class="seed-table">
-  <thead><tr><th>URL</th><th>Subject</th><th>Active</th><th>Last crawled</th><th>Successful fetches</th><th>Failed fetches</th><th>Block cycles</th><th></th></tr></thead>
-  <tbody>
-    <?php foreach ($active as $s): ?>
-      <tr>
-        <td><a href="<?= h($s['url']) ?>" target="_blank" rel="noopener noreferrer"><?= h($s['url']) ?></a></td>
-        <td><?= h(subject_label($s['subject_slug'])) ?></td>
-        <td><?= $s['active'] ? 'yes' : 'no' ?></td>
-        <td><?= h($s['last_crawled_at'] ?? 'never') ?></td>
-        <td><?= (int)$s['successful_fetches'] ?></td>
-        <td>
-          <?= (int)$s['failed_fetches'] ?><?= (int)$s['failed_fetches'] >= 3 && !$s['active'] ? ' — auto-disabled' : '' ?>
-          <?php if ($s['first_failed_at'] && $s['active']): ?>
-            <span class="muted">(failing <?= round((time() - strtotime($s['first_failed_at'])) / 86400, 1) ?>/<?= SEED_FAILURE_MIN_DAYS ?> days)</span>
-          <?php endif; ?>
-        </td>
-        <td>
-          <?php if ($s['permanently_disabled']): ?>
-            <strong><?= (int)$s['block_cycles'] ?>/7 — permanently disabled</strong>
-          <?php elseif ((int)$s['block_cycles'] > 0): ?>
-            <?= (int)$s['block_cycles'] ?>/7
-          <?php else: ?>
-            —
-          <?php endif; ?>
-        </td>
-        <td>
-          <form method="post" class="inline-form">
-            <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
-            <input type="hidden" name="action" value="toggle">
-            <button type="submit" class="link-button"><?= $s['active'] ? 'disable' : 'enable' ?></button>
-          </form>
-          <form method="post" class="inline-form" onsubmit="return confirm('Delete this seed?');">
-            <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
-            <input type="hidden" name="action" value="delete">
-            <button type="submit" class="link-button">delete</button>
-          </form>
-        </td>
-      </tr>
-    <?php endforeach; ?>
-    <?php if (!$active): ?>
-      <tr><td colspan="8" class="muted">No seeds yet.</td></tr>
-    <?php endif; ?>
-  </tbody>
-</table>
+
+<details class="seed-group" open>
+  <summary><strong>Active (<?= count($activeSeeds) ?>)</strong></summary>
+  <?php render_seed_group_table($activeSeeds); ?>
+</details>
+
+<details class="seed-group">
+  <summary><strong>Disabled, not yet permanent (<?= count($disabledSeeds) ?>)</strong></summary>
+  <?php render_seed_group_table($disabledSeeds); ?>
+</details>
+
+<details class="seed-group">
+  <summary><strong>Permanently disabled (<?= count($permDisabledSeeds) ?>)</strong></summary>
+  <?php render_seed_group_table($permDisabledSeeds); ?>
+</details>
 
 <?php require __DIR__ . '/includes/footer.php'; ?>
