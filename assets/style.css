@@ -604,6 +604,8 @@ nav { display: flex; gap: 1rem; }
 .seed-table td a { word-break: break-all; }
 .seed-table pre { white-space: pre-wrap; font-size: 0.8rem; color: var(--muted); }
 
+.sweep-progress-badge { font-size: 0.75rem; color: var(--muted); margin: 0.2rem 0; }
+
 .seed-group { margin-top: 1rem; border: 1px solid var(--border); border-radius: 6px; padding: 0.6rem 0.8rem; }
 .seed-group summary { cursor: pointer; font-size: 0.95rem; padding: 0.2rem 0; }
 .seed-group[open] summary { margin-bottom: 0.3rem; border-bottom: 1px solid var(--border); padding-bottom: 0.6rem; }

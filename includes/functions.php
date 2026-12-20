@@ -797,6 +797,29 @@ function all_tags_with_counts(string $contentType = 'research'): array {
     return $stmt->fetchAll();
 }
 
+/**
+ * Admin-only visibility into sweep_backlog_batch()'s cursor position --
+ * added because a full-catalog backfill pass (re-running the primary/
+ * secondary subject classifier over every item) can take hours, and
+ * there was previously no way to tell it was still working versus stuck.
+ */
+function get_sweep_progress(): array {
+    $cursor = (int) get_setting('sweep_cursor_v1', '0');
+    $maxId = (int) db()->query('SELECT MAX(id) FROM items')->fetchColumn();
+    $general = (int) db()->query(
+        "SELECT COUNT(DISTINCT i.id) FROM items i
+         JOIN item_tags it ON it.item_id = i.id
+         JOIN tags t ON t.id = it.tag_id
+         WHERE t.slug = 'general'"
+    )->fetchColumn();
+    return [
+        'cursor' => $cursor,
+        'max_id' => $maxId,
+        'percent' => $maxId > 0 ? round(min($cursor, $maxId) / $maxId * 100, 1) : 0.0,
+        'general_count' => $general,
+    ];
+}
+
 function get_catalog_summary(): array {
     return [
         'total_items' => (int) db()->query("SELECT COUNT(*) FROM items WHERE content_type = 'research'")->fetchColumn(),

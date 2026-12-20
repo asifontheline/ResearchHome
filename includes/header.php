@@ -143,6 +143,11 @@ if (!empty($_COOKIE['googtrans']) && preg_match('#^/en/([a-zA-Z-]+)$#', $_COOKIE
       })();
       </script>
     <?php endif; ?>
+    <?php if (current_user()): $sweep = get_sweep_progress(); ?>
+      <div class="sweep-progress-badge" title="includes/functions.php get_sweep_progress()">
+        Backlog sweep: <?= number_format($sweep['cursor']) ?> / <?= number_format($sweep['max_id']) ?> (<?= $sweep['percent'] ?>%) · General: <?= number_format($sweep['general_count']) ?>
+      </div>
+    <?php endif; ?>
     <nav>
       <a href="/index.php">Home</a>
       <a href="/activity.php">Activity</a>
