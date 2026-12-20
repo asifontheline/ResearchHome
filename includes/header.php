@@ -44,6 +44,25 @@ if (!empty($_COOKIE['googtrans']) && preg_match('#^/en/([a-zA-Z-]+)$#', $_COOKIE
 <link rel="stylesheet" href="/assets/style.css?v=<?= (int) filemtime(__DIR__ . '/../assets/style.css') ?>">
 </head>
 <body>
+<div id="site-banner" class="site-banner" hidden>
+  <span>&#128269; We've reindexed how articles are tagged — each item now gets a primary subject plus a secondary one based on its actual abstract, instead of defaulting to "General." Older items are being reclassified in the background over the next day or so.</span>
+  <button type="button" id="site-banner-dismiss" aria-label="Dismiss">&times;</button>
+</div>
+<script>
+(function () {
+  try {
+    if (localStorage.getItem('reshub_banner_subject_reindex_2026_12') === '1') return;
+  } catch (e) {}
+  var el = document.getElementById('site-banner');
+  if (!el) return;
+  el.hidden = false;
+  var btn = document.getElementById('site-banner-dismiss');
+  if (btn) btn.addEventListener('click', function () {
+    el.hidden = true;
+    try { localStorage.setItem('reshub_banner_subject_reindex_2026_12', '1'); } catch (e) {}
+  });
+})();
+</script>
 <header class="site-header">
   <a class="brand" href="/index.php">🔭 ResHub</a>
   <?php

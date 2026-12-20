@@ -606,6 +606,18 @@ nav { display: flex; gap: 1rem; }
 
 .sweep-progress-badge { font-size: 0.75rem; color: var(--muted); margin: 0.2rem 0; }
 
+.site-banner {
+  display: flex; align-items: center; justify-content: center; gap: 1rem;
+  background: var(--accent); color: #fff; font-size: 0.9rem;
+  padding: 0.6rem 1rem; text-align: center;
+}
+.site-banner button {
+  background: none; border: none; color: #fff; font-size: 1.2rem;
+  line-height: 1; cursor: pointer; padding: 0 0.2rem; opacity: 0.85;
+}
+.site-banner button:hover { opacity: 1; }
+@media (max-width: 600px) { .site-banner { font-size: 0.8rem; } }
+
 .seed-group { margin-top: 1rem; border: 1px solid var(--border); border-radius: 6px; padding: 0.6rem 0.8rem; }
 .seed-group summary { cursor: pointer; font-size: 0.95rem; padding: 0.2rem 0; }
 .seed-group[open] summary { margin-bottom: 0.3rem; border-bottom: 1px solid var(--border); padding-bottom: 0.6rem; }
