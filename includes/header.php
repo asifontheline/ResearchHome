@@ -45,6 +45,7 @@ if (!empty($_COOKIE['googtrans']) && preg_match('#^/en/([a-zA-Z-]+)$#', $_COOKIE
 </head>
 <body>
 <div id="site-banner" class="site-banner" hidden>
+  <span class="site-banner-live-dot" aria-hidden="true"></span>
   <span>&#128269; We've reindexed how articles are tagged — each item now gets a primary subject plus a secondary one based on its actual abstract, instead of defaulting to "General." Older items are being reclassified in the background over the next day or so.</span>
   <button type="button" id="site-banner-dismiss" aria-label="Dismiss">&times;</button>
 </div>
